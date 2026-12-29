@@ -124,7 +124,7 @@ local eventHandlers = {}
 local damageTypeMap = {}
 local damageColorProfileEntries = {}
 local powerTypes = {}
-local powerTypeEvents = {}
+local _, playerClass = UnitClass("player")
 
 -- Throttled ability info.
 local throttledAbilities = {}
@@ -139,7 +139,7 @@ local lastThrottleUpdate = 0
 
 -- Spam control info.
 local isEnglish
-local lastPowerAmount = 65535
+local lastPowerAmounts = {}
 local finisherShown
 local recentEmotes = {}
 local recentEnemyBuffs = {}
@@ -335,11 +335,17 @@ local function FormatEvent(message, amount, damageType, overhealAmount, overkill
 
   -- Substitute all %a event codes with the amount.
   message = string_gsub(message, "%%a", formattedAmount .. partialAmount)
+ elseif (not amount and string_find(message, "%a", 1, true)) then
+  message = string_gsub(message, "%s?<%%a>", "")
+  message = string_gsub(message, "%%a", "")
  end -- Substitute amount.
 
 
  -- Substitute power type.
- if (powerType and string_find(message, "%p", 1, true)) then message = string_gsub(message, "%%p", powerTypes[powerType] or UNKNOWN) end
+ if (powerType and string_find(message, "%p", 1, true)) then
+  local powerName = type(powerType) == "string" and powerType or powerTypes[powerType] or UNKNOWN
+  message = string_gsub(message, "%%p", powerName)
+ end
  
 
  -- Substitute names.
@@ -450,7 +456,7 @@ end
 -- ****************************************************************************
 -- Detect all power gains.
 -- ****************************************************************************
-local function DetectPowerGain(powerAmount)
+local function DetectPowerGain(powerAmount, powerType, lastPowerAmount)
  -- Get the event settings.
  local eventSettings = MSBTProfiles.currentProfile.events.NOTIFICATION_POWER_GAIN
 
@@ -458,8 +464,8 @@ local function DetectPowerGain(powerAmount)
  if (eventSettings.disabled) then return end
 
  -- Display the power change if it is a gain.
- if (powerAmount > lastPowerAmount) then
-  DisplayEvent(eventSettings, FormatEvent(eventSettings.message, powerAmount - lastPowerAmount, nil, nil, nil, UnitPowerType("player"), nil, nil, activeRegenAbility or UNKNOWN), activeRegenTexture)
+ if (powerAmount > lastPowerAmount and powerAmount - lastPowerAmount >= MSBTProfiles.currentProfile.powerThreshold) then
+  DisplayEvent(eventSettings, FormatEvent(eventSettings.message, powerAmount - lastPowerAmount, nil, nil, nil, powerType, nil, nil, activeRegenAbility or UNKNOWN), activeRegenTexture)
  end
 end
 
@@ -468,6 +474,7 @@ end
 -- Handle combo point changes.
 -- ****************************************************************************
 local function HandleComboPoints(numCP)
+ if (not numCP or numCP == 0) then finisherShown = false return end
  -- Get the correct event settings.
  local eventSettings = MSBTProfiles.currentProfile.events.NOTIFICATION_CP_GAIN
  if (numCP == MAX_COMBO_POINTS) then
@@ -529,7 +536,7 @@ local function MergeEvents(numEvents, currentProfile)
   -- Loop through all of the events in the merged events array.
   for _, mergedEvent in ipairs(mergedEvents) do
    -- Check if the event types match.
-   if (unmergedEvent.eventType == mergedEvent.eventType) then
+   if (unmergedEvent.eventType == mergedEvent.eventType and unmergedEvent.powerType == mergedEvent.powerType) then
     -- Check if there is no skill name. 
     if (not unmergedEvent.effectName) then
      -- Set the merge flag if the affected unit name is the same.
@@ -561,6 +568,9 @@ local function MergeEvents(numEvents, currentProfile)
 
     -- Total the overheal amount if there is one.
     if (unmergedEvent.overhealAmount) then mergedEvent.overhealAmount = (mergedEvent.overhealAmount or 0) + unmergedEvent.overhealAmount end
+    if (unmergedEvent.overkillAmount and unmergedEvent.overkillAmount > 0) then
+     mergedEvent.overkillAmount = math.max(mergedEvent.overkillAmount or 0, 0) + unmergedEvent.overkillAmount
+    end
 
     -- Increment the number of merged events.
     mergedEvent.numMerged = mergedEvent.numMerged + 1
@@ -661,6 +671,7 @@ local function MissHandler(parserEvent, currentProfile)
  if (parserEvent.skillID) then eventTypeString = eventTypeString .. "_SPELL" end
 
  -- Append the miss type.
+ if (not parserEvent.missType) then return end
  eventTypeString = eventTypeString .. "_" .. parserEvent.missType   
 
  return eventTypeString, parserEvent.skillName, affectedUnitName, affectedUnitClass, true
@@ -775,11 +786,14 @@ local function AuraHandler(parserEvent, currentProfile)
   if (triggerSuppressions[effectName]) then return end
 
   -- Set notification buff/debuff.
+  if (not parserEvent.auraType) then return end
+  local suppressedStacks = triggerSuppressions[parserEvent.skillID]
+  if (not parserEvent.isFade and suppressedStacks and suppressedStacks[parserEvent.amount]) then return end
   eventTypeString = "NOTIFICATION_" .. parserEvent.auraType
   
   -- Append stack or fade prefix if needed.
   if (not parserEvent.isFade) then
-   if (parserEvent.amount > 1) then eventTypeString = eventTypeString .. "_STACK" end
+   if (parserEvent.amount and parserEvent.amount > 1) then eventTypeString = eventTypeString .. "_STACK" end
   else
    eventTypeString = eventTypeString .. "_FADE"
   end
@@ -861,22 +875,23 @@ local function PowerHandler(parserEvent, currentProfile)
  local amount
  if (parserEvent.isLeech) then
   if (parserEvent.sourceUnit ~= "player") then return end
-  amount = parserEvent.extraAmount
+  amount = parserEvent.extraAmount or parserEvent.amount
  else
   if (parserEvent.recipientUnit ~= "player") then return end
   amount = parserEvent.amount
  end
 
  -- Ignore the event if all power gains are being shown.
- if (activeRegenAbility or currentProfile.showAllPowerGains) then return end
+ if (parserEvent.powerType == SPELL_POWER_CHI and playerClass == "MONK") then return end
+ if (not parserEvent.isDrain and (activeRegenAbility or currentProfile.showAllPowerGains) and parserEvent.powerType == UnitPowerType("player")) then return end
    
  -- Ignore the event if the power change is under the threshold to be shown.
- if (amount and amount < currentProfile.powerThreshold) then return end
+ if (not amount or math.abs(amount) < currentProfile.powerThreshold) then return end
 
  -- Append gain or loss suffix. 
- local eventTypeString = "NOTIFICATION_POWER_" .. (parserEvent.isDrain and "LOSS" or "GAIN")
+ local eventTypeString = "NOTIFICATION_POWER_" .. ((parserEvent.isDrain or amount < 0) and "LOSS" or "GAIN")
  
- return eventTypeString, parserEvent.skillName, nil, nil, true
+ return eventTypeString, parserEvent.skillName, nil, nil, true, math.abs(amount)
 end
 
 
@@ -987,7 +1002,7 @@ local function ParserEventsHandler(parserEvent)
  local currentProfile = MSBTProfiles.currentProfile
 
  -- Information regarding how to display the event.
- local eventTypeString, effectName, affectedUnitName, affectedUnitClass, mergeEligible
+ local eventTypeString, effectName, affectedUnitName, affectedUnitClass, mergeEligible, amount
 
  -- Local copy of the eventType for faster access.
  local eventType = parserEvent.eventType
@@ -995,7 +1010,8 @@ local function ParserEventsHandler(parserEvent)
  -- Call the correct handler for the event type if there is one.
  local handler = eventHandlers[eventType]
  if (handler) then
-  eventTypeString, effectName, affectedUnitName, affectedUnitClass, mergeEligible = handler(parserEvent, currentProfile)
+  eventTypeString, effectName, affectedUnitName, affectedUnitClass, mergeEligible, amount = handler(parserEvent, currentProfile)
+  amount = amount or parserEvent.amount
  end
 
  -- Ignore the event if it is unrecognized.
@@ -1005,12 +1021,17 @@ local function ParserEventsHandler(parserEvent)
  if (effectName and currentProfile.abilitySuppressions[effectName]) then return end
  
  -- Ignore the event if there is no profile data for it, it's disabled, or the scroll area it's using is not active.
- local isCrit = parserEvent.isCrit
+ local isCrit = parserEvent.isCrit and currentProfile.events[eventTypeString .. "_CRIT"] ~= nil
  local eventSettings = currentProfile.events[isCrit and eventTypeString .. "_CRIT" or eventTypeString]
  if (not eventSettings or eventSettings.disabled or not IsScrollAreaActive(eventSettings.scrollArea)) then return end
 
 
  -- Local copies for faster access.
+ local powerType = parserEvent.powerType
+ if (powerType == SPELL_POWER_ALTERNATE_POWER and parserEvent.alternatePowerType) then
+  local powerName = select(10, GetAlternatePowerInfoByID(parserEvent.alternatePowerType))
+  if (powerName and powerName ~= "") then powerType = powerName end
+ end
  local damageType = parserEvent.damageType
  local skillID = parserEvent.skillID
 
@@ -1043,14 +1064,14 @@ local function ParserEventsHandler(parserEvent)
 
  -- Event is not eligible to be merged so just display it now without processing the impossible fields.
  if (not mergeEligible) then
-  local outputMessage = FormatEvent(eventSettings.message, parserEvent.amount, damageType, nil, nil, nil, affectedUnitName, affectedUnitClass, effectName)
+  local outputMessage = FormatEvent(eventSettings.message, amount, damageType, nil, nil, nil, affectedUnitName, affectedUnitClass, effectName)
   DisplayEvent(eventSettings, outputMessage, effectTexture)
 
  -- Event is eligible for merging, but is excluded so display it now with full processing.
  elseif (currentProfile.mergeExclusions[effectName] or (not effectName and currentProfile.mergeSwingsDisabled)) then
   -- Hide skill names according to the options if a texture is available.
   local hideSkills = effectTexture and not currentProfile.exclusiveSkillsDisabled or currentProfile.hideSkills
-  local outputMessage = FormatEvent(eventSettings.message, parserEvent.amount, damageType, parserEvent.overhealAmount, parserEvent.overkillAmount, parserEvent.powerType, affectedUnitName, affectedUnitClass, effectName, partialEffects, nil, ignoreDamageColoring, hideSkills, currentProfile.hideNames)
+  local outputMessage = FormatEvent(eventSettings.message, amount, damageType, parserEvent.overhealAmount, parserEvent.overkillAmount, powerType, affectedUnitName, affectedUnitClass, effectName, partialEffects, nil, ignoreDamageColoring, hideSkills, currentProfile.hideNames)
   DisplayEvent(eventSettings, outputMessage, effectTexture)
 
  -- The event is eligible for merging. 
@@ -1062,7 +1083,7 @@ local function ParserEventsHandler(parserEvent)
   -- Setup the combat event.
   combatEvent.eventType = eventTypeString
   combatEvent.isCrit = isCrit
-  combatEvent.amount = parserEvent.amount
+  combatEvent.amount = amount
   combatEvent.effectName = effectName
   combatEvent.effectTexture = effectTexture
   combatEvent.name = affectedUnitName
@@ -1072,7 +1093,7 @@ local function ParserEventsHandler(parserEvent)
   combatEvent.partialEffects = partialEffects
   combatEvent.overhealAmount = parserEvent.overhealAmount
   combatEvent.overkillAmount = parserEvent.overkillAmount
-  combatEvent.powerType = parserEvent.powerType
+  combatEvent.powerType = powerType
 
   
   -- Throttle events according to user settings.
@@ -1235,17 +1256,36 @@ end
 -- ****************************************************************************
 -- Called when the registered events occur.
 -- ****************************************************************************
+local function ResetPower()
+ EraseTable(lastPowerAmounts)
+ local powerType = UnitPowerType("player")
+ if (powerType) then lastPowerAmounts[powerType] = UnitPower("player", powerType) end
+ if (playerClass == "MONK") then lastPowerAmounts[SPELL_POWER_CHI] = UnitPower("player", SPELL_POWER_CHI) end
+end
+
+
 local function OnEvent(this, event, arg1, arg2)
  -- Power changes.
- if (powerTypeEvents[event]) then
-  -- Ignore the event if it isn't for the player.
+ if (event == "PLAYER_ENTERING_WORLD" or (event == "UNIT_DISPLAYPOWER" and arg1 == "player")) then
+  ResetPower()
+ elseif (event == "UNIT_POWER" or event == "UNIT_POWER_FREQUENT") then
   if (arg1 ~= "player") then return end
-
-  -- Update the power amount.
-  -- Detect power gains if there is a regen ability active or show all power gains is enabled.
-  local powerAmount = UnitMana("player")
-  if (activeRegenAbility or MSBTProfiles.currentProfile.showAllPowerGains) then DetectPowerGain(powerAmount) end
-  lastPowerAmount = powerAmount 
+  local token = MSBTTriggers.PowerToken(arg1, arg2)
+  local powerType = MSBTTriggers.powerTypes[token]
+  if (not powerType or (event == "UNIT_POWER_FREQUENT" and token ~= "CHI")) then return end
+  local powerAmount = UnitPower(arg1, powerType)
+  local lastAmount = lastPowerAmounts[powerType]
+  if (not powerAmount or powerAmount == lastAmount) then return end
+  lastPowerAmounts[powerType] = powerAmount
+  if (token == "CHI" and playerClass == "MONK") then
+   local maxChi = UnitPowerMax(arg1, powerType)
+   if (not maxChi or maxChi <= 0) then return end
+   local events = MSBTProfiles.currentProfile.events
+   local settings = powerAmount == maxChi and events.NOTIFICATION_CHI_FULL or events.NOTIFICATION_CHI_CHANGE
+   if (not settings.disabled) then DisplayEvent(settings, FormatEvent(settings.message, powerAmount, nil, nil, nil, powerType)) end
+  elseif (lastAmount and powerType == UnitPowerType(arg1) and (activeRegenAbility or MSBTProfiles.currentProfile.showAllPowerGains)) then
+   DetectPowerGain(powerAmount, powerType, lastAmount)
+  end
 
  -- Leave Combat.
  elseif (event == "PLAYER_REGEN_ENABLED") then
@@ -1263,8 +1303,7 @@ local function OnEvent(this, event, arg1, arg2)
  elseif (event == "UNIT_COMBO_POINTS") then
   -- Ignore the event if it's not for the player.
   if (arg1 ~= "player") then return end
-  local numCP = GetComboPoints("player")
-  if (numCP ~= 0) then HandleComboPoints(numCP) end
+  HandleComboPoints(MSBTTriggers.PlayerComboPoints())
 
  -- Monster emotes.
  elseif (event == "CHAT_MSG_MONSTER_EMOTE") then
@@ -1280,9 +1319,11 @@ end
 -- ****************************************************************************
 local function Enable()
  -- Register events to handle extra notifications.
- for event in pairs(powerTypeEvents) do
-  eventFrame:RegisterEvent(event)
- end
+ ResetPower()
+ eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+ eventFrame:RegisterUnitEvent("UNIT_DISPLAYPOWER", "player")
+ eventFrame:RegisterUnitEvent("UNIT_POWER", "player")
+ if (playerClass == "MONK") then eventFrame:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player") end
  eventFrame:RegisterEvent("UNIT_COMBO_POINTS")
  eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
  eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -1300,6 +1341,11 @@ local function Disable()
  -- Stop receiving updates.
  eventFrame:Hide()
  eventFrame:UnregisterAllEvents()
+ throttleFrame:Hide()
+ EraseTable(throttledAbilities)
+ EraseTable(unmergedEvents)
+ EraseTable(mergedEvents)
+ activeRegenAbility, activeRegenTexture, finisherShown = nil, nil, nil
  
  -- Unregister the parser events handler.
  MSBTParser.UnregisterHandler(ParserEventsHandler)
@@ -1344,16 +1390,11 @@ powerTypes[SPELL_POWER_MANA] = MANA
 powerTypes[SPELL_POWER_RAGE] = RAGE
 powerTypes[SPELL_POWER_FOCUS] = FOCUS
 powerTypes[SPELL_POWER_ENERGY] = ENERGY
-powerTypes[SPELL_POWER_HAPPINESS] = HAPPINESS
+powerTypes[SPELL_POWER_CHI] = CHI
+powerTypes[SPELL_POWER_ALTERNATE_POWER] = ALTERNATE_RESOURCE_TEXT
 powerTypes[SPELL_POWER_RUNES] = RUNES
 powerTypes[SPELL_POWER_RUNIC_POWER] = RUNIC_POWER
  
--- Create power type events lookup map.
-powerTypeEvents["UNIT_MANA"] = true
-powerTypeEvents["UNIT_RAGE"] = true
-powerTypeEvents["UNIT_ENERGY"] = true
-powerTypeEvents["UNIT_RUNIC_POWER"] = true
-
 -- Create damage type and damage color profile maps.
 CreateDamageMaps()
  

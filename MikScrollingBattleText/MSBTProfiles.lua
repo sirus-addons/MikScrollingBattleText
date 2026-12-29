@@ -142,9 +142,6 @@ local currentProfile
 -- Path information for setting differential options.
 local pathTable = {}
 
--- Flag to hold whether or not this is the first load.
-local isFirstLoad
-
 
 -------------------------------------------------------------------------------
 -- Master profile utility functions.
@@ -959,6 +956,18 @@ local masterProfile = {
    colorB		= 0,
    message		= "-%a %p",
   },
+  NOTIFICATION_CHI_CHANGE = {
+   colorR		= 0,
+   colorB		= 0.6,
+   message		= "%a %p",
+  },
+  NOTIFICATION_CHI_FULL = {
+   colorR		= 0,
+   colorB		= 0.6,
+   message		= L.MSG_CHI_FULL .. "!",
+   alwaysSticky	= true,
+   fontSize		= 26,
+  },
   NOTIFICATION_CP_GAIN = {
    colorG		= 0.5,
    colorB		= 0,
@@ -1250,7 +1259,7 @@ local masterProfile = {
    alwaysSticky		= true,
    fontSize			= 26,
    soundFile		= "MSBT Low Mana",
-   classes			= "DRUID,HUNTER,MAGE,PALADIN,PRIEST,SHAMAN,WARLOCK",
+   classes			= "DRUID,HUNTER,MAGE,MONK,PALADIN,PRIEST,SHAMAN,WARLOCK",
    mainEvents		= "UNIT_MANA{unitID;;eq;;player;;threshold;;lt;;35}",
    exceptions		= "recentlyFired;;lt;;5",
   },
@@ -1487,6 +1496,7 @@ local masterProfile = {
  DRUID			= CreateClassSettingsTable("DRUID"),
  HUNTER			= CreateClassSettingsTable("HUNTER"),
  MAGE			= CreateClassSettingsTable("MAGE"),
+ MONK			= CreateClassSettingsTable("MONK"),
  PALADIN		= CreateClassSettingsTable("PALADIN"),
  PRIEST			= CreateClassSettingsTable("PRIEST"),
  ROGUE			= CreateClassSettingsTable("ROGUE"),
@@ -1541,6 +1551,31 @@ local masterProfile = {
 
 
 
+local function AddMonkTrigger(key, spellID, ...)
+ local spellName = GetSpellInfo(spellID)
+ if (not spellName) then return end
+ local conditions = {}
+ for i = 1, select("#", ...) do
+  local amount = select(i, ...)
+  conditions[i] = "SPELL_AURA_APPLIED{skillID;;eq;;" .. spellID .. ";;recipientAffiliation;;eq;;" .. FLAG_YOU .. ";;amount;;eq;;" .. amount .. "}"
+ end
+ masterProfile.triggers[key] = {
+  colorR = 0, colorB = 0.6,
+  message = spellName .. " x%a!",
+  alwaysSticky = true,
+  fontSize = 26,
+  classes = "MONK",
+  iconSkill = spellID,
+  mainEvents = table.concat(conditions, "&&"),
+ }
+end
+
+AddMonkTrigger("MSBT_TRIGGER_ELUSIVE_BREW", 128939, 5, 10, 15)
+AddMonkTrigger("MSBT_TRIGGER_MANA_TEA", 115867, 20)
+AddMonkTrigger("MSBT_TRIGGER_POWER_GUARD", 118636, 3)
+AddMonkTrigger("MSBT_TRIGGER_VITAL_MISTS", 122107, 5)
+
+
 -------------------------------------------------------------------------------
 -- Utility functions.
 -------------------------------------------------------------------------------
@@ -1557,7 +1592,7 @@ local function ShowOptions()
   -- Display an error message indicating why the module wasn't loaded if it
   -- didn't load properly.
   if (not loaded) then
-   local failureMessage = _G["ADDON_" .. failureReason] or failureReason or ""
+   local failureMessage = failureReason and _G["ADDON_" .. failureReason] or failureReason or ""
    Print(string_format(ADDON_LOAD_FAILED, optionsName, failureMessage))
   end
  end
@@ -1710,19 +1745,6 @@ end
 
 
 -- ****************************************************************************
--- Disable Blizzard's combat text.
--- ****************************************************************************
-local function DisableBlizzardCombatText()
- -- Turn off Blizzard's default combat text.
- SetCVar("CombatDamage", 0)
- SetCVar("CombatHealing", 0)
- SetCVar("enableCombatText", 0)
- if (CombatText_UpdateDisplayedMessages) then CombatText_UpdateDisplayedMessages() end
-end
-
-
-
--- ****************************************************************************
 -- Set the user disabled option
 -- ****************************************************************************
 local function SetOptionUserDisabled(isDisabled)
@@ -1773,20 +1795,9 @@ end
 -- Profile functions.
 -------------------------------------------------------------------------------
 
--- ****************************************************************************
--- Updates profiles created with older versions.
--- ****************************************************************************
-local function UpdateProfiles()
- -- Loop through all the profiles.
+local function FindExistingProfile()
  for profileName, profile in pairs(savedVariables.profiles) do
-  -- Get numeric creation version.
-  local creationVersion = tonumber((select(3, string_find(tostring(profile.creationVersion), "(%d+%.%d+)")))) or 0
-
-  -- Delete triggers if upgrading from a version prior to 5.2.
-  if (creationVersion < 5.2) then
-   profile.triggers = nil
-   profile.creationVersion = MikSBT.VERSION .. "." .. MikSBT.SVN_REVISION
-  end
+  if (type(profile) == "table") then return profileName end
  end
 end
 
@@ -1917,14 +1928,6 @@ local function InitSavedVariables()
   savedVariables.profiles[DEFAULT_PROFILE_NAME] = {}
 
   savedVariables.profiles[DEFAULT_PROFILE_NAME].creationVersion = MikSBT.VERSION .. "." .. MikSBT.SVN_REVISION
-  
-  -- Set the first time loaded flag.
-  isFirstLoad = true
-  
- -- There are saved variables.
- else
-  -- Updates profiles created by older versions.
-  UpdateProfiles()
  end
 
  -- Select the current profile for the character if it exists, otherwise select the default profile.
@@ -1932,6 +1935,7 @@ local function InitSavedVariables()
   SelectProfile(savedVariablesPerChar.currentProfileName)
  else
   SelectProfile(DEFAULT_PROFILE_NAME)
+  if (not currentProfile) then SelectProfile(FindExistingProfile()) end
  end
  
 
@@ -1943,11 +1947,9 @@ local function InitSavedVariables()
   -- Create a new table to hold the saved media, and set the .toc entry to it.
   savedMedia = {}
   _G[SAVED_MEDIA_NAME] = savedMedia
-
-  -- Create custom font and sounds tables.
-  savedMedia.fonts = {}
-  savedMedia.sounds = {}
  end
+ savedMedia.fonts = savedMedia.fonts or {}
+ savedMedia.sounds = savedMedia.sounds or {}
  
  -- Allow public access to saved variables.
  module.savedVariables = savedVariables
@@ -2084,9 +2086,6 @@ local function OnEvent(this, event, arg1)
  elseif (event == "VARIABLES_LOADED") then
   -- Disable or enable the mod depending on the saved setting.
   SetOptionUserDisabled(IsModDisabled())
-  
-  -- Disable Blizzard's combat text if it's the first load.
-  if (isFirstLoad) then DisableBlizzardCombatText() end
 
   -- Support CUSTOM_CLASS_COLORS.
   if (CUSTOM_CLASS_COLORS) then

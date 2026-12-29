@@ -32,12 +32,20 @@ local DisplayEvent = MikSBT.Animations.DisplayEvent
 -------------------------------------------------------------------------------
 
 -- Money strings.
-local GOLD = string_gsub(GOLD_AMOUNT, "%%d ", "")
-local SILVER = string_gsub(SILVER_AMOUNT, "%%d ", "")
-local COPPER = string_gsub(COPPER_AMOUNT, "%%d ", "")
+local moneyColors = {}
+local function AddMoneyColor(template, color)
+ local units = string_match(template, "|4([^;]+);") or string_gsub(template, "%%d%s*", "")
+ for name in string.gmatch(units, "[^:]+") do
+  local pattern = string_gsub(name, "(%p)", "%%%1")
+  moneyColors[pattern] = color .. "%0|r"
+ end
+end
+AddMoneyColor(GOLD_AMOUNT, "|cffffd700")
+AddMoneyColor(SILVER_AMOUNT, "|cff808080")
+AddMoneyColor(COPPER_AMOUNT, "|cffeda55f")
 
 -- Localized name for item types.
-local ITEM_TYPE_QUEST = select(12, GetAuctionItemClasses())
+local ITEM_TYPE_QUEST = GetItemClassInfo(12) or (GetAuctionItemClasses and select(12, GetAuctionItemClasses()))
 
 
 -------------------------------------------------------------------------------
@@ -58,10 +66,8 @@ local qualityPatterns = {}
 local function HandleMoney(parserEvent)
  -- Money gain.
  local moneyString = parserEvent.moneyString
- moneyString = string_gsub(moneyString, GOLD, "|cffffd700%1|r")
- moneyString = string_gsub(moneyString, SILVER, "|cff808080%1|r")
- moneyString = string_gsub(moneyString, COPPER, "|cffeda55f%1|r")
-  
+ for pattern, color in pairs(moneyColors) do moneyString = string_gsub(moneyString, pattern, color) end
+
  -- Format the event and display it.
  local eventSettings = MSBTProfiles.currentProfile.events.NOTIFICATION_MONEY
  if (eventSettings and not eventSettings.disabled) then
@@ -89,7 +95,7 @@ local function HandleItems(parserEvent)
  local currentProfile = MSBTProfiles.currentProfile
  local showEvent = true
  if (currentProfile.qualityExclusions[itemQuality]) then showEvent = false end
- if ((itemType == ITEM_TYPE_QUEST) and currentProfile.alwaysShowQuestItems) then showEvent = true end
+ if (itemType and itemType == ITEM_TYPE_QUEST and currentProfile.alwaysShowQuestItems) then showEvent = true end
  if (currentProfile.itemExclusions[itemName]) then showEvent = false end
  if (currentProfile.itemsAllowed[itemName]) then showEvent = true end
  if (not showEvent) then return end

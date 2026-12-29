@@ -1,6 +1,6 @@
-## Interface: 30300
+## Interface: 50400
 ## Title: MSBT [|cffffff80Options|r]
-## Author: Mikord
+## Author: Sirus
 ## Notes: |@Version: 4@|Load on demand options for Mik's Scrolling Battle Text
 ## Dependencies: MikScrollingBattleText
 ## LoadOnDemand: 1

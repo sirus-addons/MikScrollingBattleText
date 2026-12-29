@@ -59,6 +59,7 @@ L.MSG_INVALID_ITEM_NAME			    = "Неверное название предме�
 ------------------------------
 
 local obj = L.CLASS_NAMES
+obj["MONK"]			= "Монах"
 obj["DEATHKNIGHT"]	= "Рыцарь смерти"
 obj["DRUID"]		= "Друид"
 obj["HUNTER"]		= "Охотник"
@@ -466,6 +467,8 @@ obj["NOTIFICATION_COMBAT_ENTER"]		= { label="Начало боя", tooltip="Вк
 obj["NOTIFICATION_COMBAT_LEAVE"]		= { label="Выход из боя", tooltip="Вкл/Выкл оповещение о том когда вы выходите из бой."}
 obj["NOTIFICATION_POWER_GAIN"]			= { label="Получ. энергии", tooltip="Вкл/Выкл оповещение когда вы получаете дополнительную ману, ярость, или энергию."}
 obj["NOTIFICATION_POWER_LOSS"]			= { label="Потеря энергии", tooltip="Вкл/Выкл оповещение когда теряете ману, ярость, или энергию от похищения."}
+obj["NOTIFICATION_CHI_CHANGE"]			= { label="Изменение Ци", tooltip="Показывать текущее количество Ци при его изменении."}
+obj["NOTIFICATION_CHI_FULL"]			= { label="Максимум Ци", tooltip="Оповещать о достижении максимального количества Ци."}
 obj["NOTIFICATION_CP_GAIN"]				= { label="Получ. Приёма в Серии", tooltip="Вкл/Выкл оповещение когда вы получаете приём в серии."}
 obj["NOTIFICATION_CP_FULL"]				= { label="Макс. Приёмов в Серии", tooltip="Вкл/Выкл оповещение когда вы достигаете максимального количества приемов в серии."}
 obj["NOTIFICATION_HONOR_GAIN"]			= { label="Получ. чести", tooltip="Вкл/Выкл оповещение когда вы получаете очки чести."}
@@ -529,6 +532,9 @@ obj["UNIT_DIED"]				= "Смерть объекта"
 obj["UNIT_DESTROYED"]			= "Ликвидация объекта"
 obj["SPELL_EXTRA_ATTACKS"]		= "Экстра Атаки"
 obj["UNIT_HEALTH"]				= "Изменение здоровья"
+obj["UNIT_POWER"]			= "Изменение ресурса"
+obj["UNIT_CHI"]				= "Изменение Ци"
+obj["UNIT_FOCUS"]				= "Изменение концентрации"
 obj["UNIT_MANA"]				= "Изменение маны"
 obj["UNIT_ENERGY"]				= "Изменение энергии"
 obj["UNIT_RAGE"]				= "Изменение ярости"
@@ -558,6 +564,8 @@ obj["damageType"]				= "Тип урона"
 obj["resistAmount"]				= "Значение сопрот."
 obj["blockAmount"]				= "Значение блока"
 obj["absorbAmount"]				= "Значение поглот."
+obj["isOffHand"]				= "Левая рука"
+obj["overhealAmount"]			= "Избыточное исцеление"
 obj["isCrit"]					= "Крит"
 obj["isGlancing"]				= "Косые удары"
 obj["isCrushing"]				= "Сокрушительный удар"

@@ -1140,7 +1140,7 @@ end
 local function CreateClassColors()
  local frame = CreatePopup()
  frame:SetWidth(260)
- frame:SetHeight(280)
+ frame:SetHeight(304)
 
  -- Close button.
  local button = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
@@ -1163,7 +1163,7 @@ local function CreateClassColors()
  local anchor = checkbox
  local globalStringSchoolIndex = 0
  local colorswatch, fontString
- for class in string.gmatch("DEATHKNIGHT DRUID HUNTER MAGE PALADIN PRIEST ROGUE SHAMAN WARLOCK WARRIOR", "[^%s]+") do
+ for class in string.gmatch("DEATHKNIGHT DRUID HUNTER MAGE MONK PALADIN PRIEST ROGUE SHAMAN WARLOCK WARRIOR", "[^%s]+") do
   colorswatch = MSBTControls.CreateColorswatch(frame)
   colorswatch:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", anchor == checkbox and 20 or 0, anchor == checkbox and -10 or -5)
   colorswatch:SetColorChangedHandler(
@@ -1210,7 +1210,7 @@ local function ShowClassColors(configTable)
  frame.colorCheckbox:SetChecked(not MSBTProfiles.currentProfile.classColoringDisabled)
 
  local profileEntry
- for class in string.gmatch("DEATHKNIGHT DRUID HUNTER MAGE PALADIN PRIEST ROGUE SHAMAN WARLOCK WARRIOR", "[^%s]+") do
+ for class in string.gmatch("DEATHKNIGHT DRUID HUNTER MAGE MONK PALADIN PRIEST ROGUE SHAMAN WARLOCK WARRIOR", "[^%s]+") do
   profileEntry = MSBTProfiles.currentProfile[class]
   frame[class .. "Colorswatch"]:SetColor(profileEntry.colorR, profileEntry.colorG, profileEntry.colorB)
   frame[class .. "Checkbox"]:SetChecked(not profileEntry.disabled)
@@ -2263,7 +2263,7 @@ end
 local function CreateClasses()
  local frame = CreatePopup()
  frame:SetWidth(270)
- frame:SetHeight(340)
+ frame:SetHeight(364)
  frame.classCheckboxes = {}
  local classCheckboxes = frame.classCheckboxes
 
@@ -2296,7 +2296,7 @@ local function CreateClasses()
  frame.allClassesCheckbox = checkbox 
 
  local anchor = checkbox
- for class in string.gmatch("DEATHKNIGHT DRUID HUNTER MAGE PALADIN PRIEST ROGUE SHAMAN WARLOCK WARRIOR", "[^ ]+") do
+ for class in string.gmatch("DEATHKNIGHT DRUID HUNTER MAGE MONK PALADIN PRIEST ROGUE SHAMAN WARLOCK WARRIOR", "[^ ]+") do
   checkbox = MSBTControls.CreateCheckbox(frame)
   checkbox:Configure(24, L.CLASS_NAMES[class], nil)
   checkbox:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", anchor == frame.allClassesCheckbox and 20 or 0, anchor == frame.allClassesCheckbox and -10 or 0)
@@ -2360,10 +2360,27 @@ end
 -- Trigger condition frame functions.
 -------------------------------------------------------------------------------
 
+local function TalentGroupName(group)
+ if (group == 1 and TALENT_SPEC_PRIMARY) then return TALENT_SPEC_PRIMARY end
+ if (group == 2 and TALENT_SPEC_SECONDARY) then return TALENT_SPEC_SECONDARY end
+ return string.format(TALENT_TAB_NAME or "%d", group)
+end
+
+
+local function UpdateTalentGroups(items, selected)
+ local count = C_Talent and C_Talent.GetNumTalentGroups and C_Talent.GetNumTalentGroups()
+ local active = C_Talent and C_Talent.GetActiveTalentGroup and C_Talent.GetActiveTalentGroup()
+ if (not count and GetNumTalentGroups) then count = GetNumTalentGroups() end
+ EraseTable(items)
+ for group = 1, math.max(2, count or 0, active or 0) do items[group] = TalentGroupName(group) end
+ if (type(selected) == "number" and selected > 0) then items[selected] = TalentGroupName(selected) end
+end
+
+
 -- ****************************************************************************
 -- Called when one of the condition dropdowns are changed.
 -- ****************************************************************************
-local function ConditionDropdownOnChange(this, id)
+local function ConditionDropdownOnChange(this, id, selected)
  local frame = popupFrames.triggerConditionFrame
  local conditionData = popupFrames.triggerFrame.conditionData[id]
  
@@ -2395,6 +2412,7 @@ local function ConditionDropdownOnChange(this, id)
    control = frame.parameterDropdown
    control:Show()
    control:Clear()
+   if (id == "activeTalents") then UpdateTalentGroups(conditionData.items, selected) end
    for itemValue, itemName in pairs(conditionData.items) do
     control:AddItem(itemName, itemValue)
    end
@@ -2513,7 +2531,7 @@ local function ShowTriggerCondition(configTable)
  end 
  frame.conditionDropdown:Sort()
  frame.conditionDropdown:SetSelectedID(configTable.conditionType)
- ConditionDropdownOnChange(frame.conditionDropdown, configTable.conditionType)
+ ConditionDropdownOnChange(frame.conditionDropdown, configTable.conditionType, configTable.conditionValue)
  
  -- Populate the condition relation.
  frame.relationDropdown:SetSelectedID(configTable.conditionRelation)
@@ -3099,7 +3117,11 @@ local function DisplayExceptionsLine(this, line, key, isSelected)
  -- Get the localized parameter.
  local parameter = frame.exceptions[key+2]
  if (type(parameter) == "boolean") then parameter = tostring(parameter) end
- if (conditionData.controlType == "dropdown") then parameter = conditionData.items[parameter] end
+ if (exceptionType == "activeTalents" and type(parameter) == "number") then
+  parameter = TalentGroupName(parameter)
+ elseif (conditionData.controlType == "dropdown") then
+  parameter = conditionData.items[parameter]
+ end
 
  local exceptionText = L.TRIGGER_DATA[exceptionType] or exceptionType
  if (relation) then exceptionText = exceptionText .. " - " .. relation end
@@ -3392,14 +3414,6 @@ local function CreateTriggerPopup()
  -- Localized booleans.
  local booleanItems = {["true"] = objLocale["booleanTrue"], ["false"] = objLocale["booleanFalse"]}
 
- -- Localized talent specs.
- local talentSpecs = {
-  [1] = TALENT_SPEC_PRIMARY,
-  [2] = TALENT_SPEC_SECONDARY,
- }
- if (C_Talent and C_Talent.GetNumTalentGroups and TALENT_TAB_NAME) then
-  for talentGroup = 3, C_Talent.GetNumTalentGroups() do talentSpecs[talentGroup] = string.format(TALENT_TAB_NAME, talentGroup) end
- end
 
  -- Localized warrior stances.
  local warriorStances = {
@@ -3447,6 +3461,8 @@ local function CreateTriggerPopup()
   resistAmount = {controlType = "editbox", relations = numberRelations},
   blockAmount = {controlType = "editbox", relations = numberRelations},
   absorbAmount = {controlType = "editbox", relations = numberRelations},
+  isOffHand = {controlType = "dropdown", items = booleanItems, default = "true", relations = booleanRelations},
+  overhealAmount = {controlType = "editbox", relations = numberRelations},
   isCrit = {controlType = "dropdown", items = booleanItems, default = "true", relations = booleanRelations},
   isGlancing = {controlType = "dropdown", items = booleanItems, default = "true", relations = booleanRelations},
   isCrushing = {controlType = "dropdown", items = booleanItems, default = "true", relations = booleanRelations},
@@ -3466,7 +3482,7 @@ local function CreateTriggerPopup()
   unitReaction = {controlType = "dropdown", items = reactionTypes, default=MSBTParser.REACTION_HOSTILE, relations = booleanRelations},
 
   -- Exception conditions.
-  activeTalents = {controlType = "dropdown", items = talentSpecs, default = 1, relations = booleanRelations},
+  activeTalents = {controlType = "dropdown", items = {}, default = 1, relations = booleanRelations},
   buffActive = {controlType = "editbox", relations = equalityRelations},
   buffInactive = {controlType = "editbox", relations = equalityRelations},
   currentCP = {controlType = "slider", minValue = 1, maxValue = 5, step = 1, default = 5, relations = numberRelations, defaultRelation = "lt"},
@@ -3487,17 +3503,17 @@ local function CreateTriggerPopup()
  local commonSkillFields = "skillID skillName skillSchool "
  local commonDamageFields = "amount overkillAmount damageType resistAmount blockAmount absorbAmount isCrit isGlancing isCrushing"
  local commonExtraSkillFields = "extraSkillID extraSkillName extraSkillSchool "
- local commonHealFields = "amount absorbAmount isCrit"
+ local commonHealFields = "amount absorbAmount overhealAmount isCrit"
  local commonPowerFields = "amount powerType"
  local commonHealthPowerFields = "unitID unitReaction amount threshold"
  local eventConditionData = {
   -- Damage events.
-  SWING_DAMAGE = {availableConditions = commonLogFields .. commonDamageFields, defaultConditions="sourceAffiliation;;eq;;" .. FLAG_YOU .. ";;isCrit;;eq;;true"},
-  SPELL_DAMAGE = {availableConditions = commonLogFields .. commonSkillFields .. commonDamageFields, defaultConditions="sourceAffiliation;;eq;;" .. FLAG_YOU .. ";;isCrit;;eq;;true;;skillName;;eq;;" .. UNKNOWN},
+  SWING_DAMAGE = {availableConditions = commonLogFields .. commonDamageFields .. " isOffHand", defaultConditions="sourceAffiliation;;eq;;" .. FLAG_YOU .. ";;isCrit;;eq;;true"},
+  SPELL_DAMAGE = {availableConditions = commonLogFields .. commonSkillFields .. commonDamageFields .. " isOffHand", defaultConditions="sourceAffiliation;;eq;;" .. FLAG_YOU .. ";;isCrit;;eq;;true;;skillName;;eq;;" .. UNKNOWN},
   
   -- Miss events.
-  SWING_MISSED = {availableConditions = commonLogFields .. "missType", defaultConditions="recipientAffiliation;;eq;;" .. FLAG_YOU .. ";;missType;;eq;;BLOCK"},
-  SPELL_MISSED = {availableConditions = commonLogFields .. commonSkillFields .. "missType", defaultConditions="recipientAffiliation;;eq;;" .. FLAG_YOU .. ";;missType;;eq;;RESIST;;skillName;;eq;;" .. UNKNOWN},
+  SWING_MISSED = {availableConditions = commonLogFields .. "missType amount isOffHand", defaultConditions="recipientAffiliation;;eq;;" .. FLAG_YOU .. ";;missType;;eq;;BLOCK"},
+  SPELL_MISSED = {availableConditions = commonLogFields .. commonSkillFields .. "missType amount isOffHand", defaultConditions="recipientAffiliation;;eq;;" .. FLAG_YOU .. ";;missType;;eq;;RESIST;;skillName;;eq;;" .. UNKNOWN},
   SPELL_DISPEL_FAILED = {availableConditions = commonLogFields .. commonSkillFields .. commonExtraSkillFields .. "missType", defaultConditions="sourceAffiliation;;eq;;" .. FLAG_YOU .. ";;skillName;;eq;;" .. UNKNOWN},
 
   -- Heal events.
@@ -3535,6 +3551,7 @@ local function CreateTriggerPopup()
   SPELL_EXTRA_ATTACKS = {availableConditions = commonLogFields .. commonSkillFields .. "amount", defaultConditions="sourceAffiliation;;eq;;" .. FLAG_YOU .. ";;skillName;;eq;;" .. UNKNOWN},
   
   -- Threshold events.
+  UNIT_POWER = {availableConditions = commonHealthPowerFields .. " powerType", defaultConditions="powerType;;eq;;0;;unitID;;eq;;player;;threshold;;lt;;20"},
   UNIT_HEALTH = {availableConditions = commonHealthPowerFields, defaultConditions="unitID;;eq;;player;;threshold;;lt;;20"},
 
   -- Skill cooldowns.
@@ -3562,6 +3579,8 @@ local function CreateTriggerPopup()
  eventConditionData["SPELL_CREATE"] = eventConditionData["SPELL_CAST_START"]
  eventConditionData["UNIT_DIED"] = eventConditionData["PARTY_KILL"]
  eventConditionData["UNIT_DESTROYED"] = eventConditionData["PARTY_KILL"]
+ eventConditionData["UNIT_CHI"] = eventConditionData["UNIT_HEALTH"]
+ eventConditionData["UNIT_FOCUS"] = eventConditionData["UNIT_HEALTH"]
  eventConditionData["UNIT_MANA"] = eventConditionData["UNIT_HEALTH"]
  eventConditionData["UNIT_ENERGY"] = eventConditionData["UNIT_HEALTH"]
  eventConditionData["UNIT_RAGE"] = eventConditionData["UNIT_HEALTH"]

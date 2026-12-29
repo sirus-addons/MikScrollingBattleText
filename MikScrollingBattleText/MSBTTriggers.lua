@@ -30,7 +30,7 @@ local TestFlagsAny = MSBTParser.TestFlagsAny
 
 -- Local reference to various variables for faster access.
 local REACTION_HOSTILE = MSBTParser.REACTION_HOSTILE
-local unitMap = MSBTParser.unitMap
+local GetLogUnit = MSBTParser.GetLogUnit
 local classMap = MSBTParser.classMap
 
 
@@ -43,9 +43,21 @@ local classMap = MSBTParser.classMap
 local FLAG_YOU = 0xF0000000
 
 -- Power types.
-local POWERTYPE_MANA = 0
-local POWERTYPE_RAGE = 1
-local POWERTYPE_ENERGY = 3
+local powerTypes = {
+ MANA = SPELL_POWER_MANA,
+ RAGE = SPELL_POWER_RAGE,
+ FOCUS = SPELL_POWER_FOCUS,
+ ENERGY = SPELL_POWER_ENERGY,
+ RUNES = SPELL_POWER_RUNES,
+ RUNIC_POWER = SPELL_POWER_RUNIC_POWER,
+ CHI = SPELL_POWER_CHI,
+ ALTERNATE = SPELL_POWER_ALTERNATE_POWER,
+}
+local powerEvents, powerTokens = {}, {}
+for token, powerType in pairs(powerTypes) do
+ powerEvents["UNIT_" .. token] = powerType
+ powerTokens[powerType] = token
+end
 
 
 -------------------------------------------------------------------------------
@@ -75,7 +87,7 @@ local lookupTable = {}
 
 -- Information about triggers used for condition checking.
 local lastPercentages = {}
-local lastPowerTypes = {}
+local lastGUIDs = {}
 local firedTimes = {}
 local triggersToFire = {}
 
@@ -100,7 +112,7 @@ local function IsSkillUnavailable(skillName)
 
  -- Pass check if the skillName is cooling down (but ignore the global cooldown).
  local start, duration = GetSpellCooldown(skillName)
- if (start > 0 and duration > 1.5) then return true end
+ if (start and duration and start > 0 and duration > 1.5) then return true end
 end
 
 
@@ -145,6 +157,23 @@ end
 -- ****************************************************************************
 -- Creates maps of functions for supported conditions.
 -- ****************************************************************************
+local function PlayerComboPoints()
+ if (playerClass == "ROGUE" or (playerClass == "DRUID" and GetShapeshiftFormID() == CAT_FORM)) then
+  return GetComboPoints("player", "player")
+ end
+ return GetComboPoints("player", "target")
+end
+
+
+local function PowerToken(unit, token)
+ if (token == "DARK_FORCE" and playerClass == "MONK") then return "CHI" end
+ if (token == "ALTERNATE_POWER") then return "ALTERNATE" end
+ if (token == nil) then token = UnitPowerType(unit) end
+ if (type(token) == "number") then return powerTokens[token] end
+ if (powerTypes[token]) then return token end
+end
+
+
 local function CreateConditionFuncs()
  -- Event conditions.
  eventConditionFuncs = {
@@ -179,6 +208,8 @@ local function CreateConditionFuncs()
   resistAmount = function (f, t, v) return f(t.resistAmount, v) end,
   blockAmount = function (f, t, v) return f(t.blockAmount, v) end,
   absorbAmount = function (f, t, v) return f(t.absorbAmount, v) end,
+  isOffHand = function (f, t, v) return f(not not t.isOffHand, v) end,
+  overhealAmount = function (f, t, v) return f(t.overhealAmount, v) end,
   isCrit = function (f, t, v) return f(t.isCrit and true or false, v) end,
   isGlancing = function (f, t, v) return f(t.isGlancing and true or false, v) end,
   isCrushing = function (f, t, v) return f(t.isCrushing and true or false, v) end,
@@ -199,20 +230,24 @@ local function CreateConditionFuncs()
   -- Health/power changes.
   threshold = function (f, t, v) if (type(v)=="number") then return f(t.currentPercentage, v/100) and not f(t.lastPercentage, v/100) end end,
   unitID = function (f, t, v) if ((v == "party" and string_find(t.unitID, "party%d+")) or (v == "raid" and (string_find(t.unitID, "raid%d+") or string_find(t.unitID, "party%d+")))) then v = t.unitID end return f(t.unitID, v) end,
-  unitReaction = function (f, t, v) if (v == REACTION_HOSTILE) then return f(UnitIsFriend(t.unitID, "player"), nil) else return f(UnitIsFriend(t.unitID, "player"), 1) end end,
+  unitReaction = function (f, t, v) return f(not not UnitIsFriend(t.unitID, "player"), v ~= REACTION_HOSTILE) end,
  }
 
 
  -- Exception conditions.
  exceptionConditionFuncs = {
-  activeTalents = function (f, t, v) return f(C_Talent and C_Talent.GetActiveTalentGroup and C_Talent.GetActiveTalentGroup() or GetActiveTalentGroup(), v) end,
+  activeTalents = function (f, t, v)
+   local group = C_Talent and C_Talent.GetActiveTalentGroup and C_Talent.GetActiveTalentGroup()
+   if (not group and GetActiveTalentGroup) then group = GetActiveTalentGroup() end
+   return group and group > 0 and f(group, v)
+  end,
   buffActive = function (f, t, v) return UnitBuff("player", v) and true or false end,
   buffInactive = function (f, t, v) return not UnitBuff("player", v) and true or false end,
-  currentCP = function (f, t, v) return f(GetComboPoints("player"), v) end,
-  currentPower = function (f, t, v) return f(UnitMana("player"), v) end,
-  inCombat = function (f, t, v) return f(UnitAffectingCombat("player") == 1 and true or false, v) end,
+  currentCP = function (f, t, v) return f(PlayerComboPoints(), v) end,
+  currentPower = function (f, t, v) return f(UnitPower("player"), v) end,
+  inCombat = function (f, t, v) return f(not not UnitAffectingCombat("player"), v) end,
   recentlyFired = function (f, t, v) return f(GetTime() - firedTimes[t], v) end,
-  trivialTarget = function (f, t, v) return f(UnitIsTrivial("target") == 1 and true or false, v) end,
+  trivialTarget = function (f, t, v) return f(not not UnitIsTrivial("target"), v) end,
   unavailableSkill = function (f, t, v) return IsSkillUnavailable(v) and true or false end,
   warriorStance = function (f, t, v) if (playerClass == "WARRIOR") then return f(GetShapeshiftForm(true), v) end end,
   zoneName = function (f, t, v) return f(GetZoneText(), v) end,
@@ -245,9 +280,9 @@ end
 local function CategorizeTrigger(triggerSettings)
  -- Don't register the trigger if it is disabled, not for the current class,
  -- or there aren't any main events. 
- if (triggerSettings.disabled) then return end
+ if (type(triggerSettings) ~= "table" or triggerSettings.disabled) then return end
  if (triggerSettings.classes and not string_find(triggerSettings.classes, playerClass, nil, 1)) then return end 
- if (not triggerSettings.mainEvents) then return end
+ if (type(triggerSettings.mainEvents) ~= "string") then return end
 
  -- Loop through the main events for the trigger. 
  local eventConditions, conditions
@@ -301,13 +336,19 @@ local function CategorizeTrigger(triggerSettings)
    categorizedTriggers["SPELL_AURA_APPLIED_DOSE"][#categorizedTriggers["SPELL_AURA_APPLIED_DOSE"]+1] = conditions
 
    -- Add aura gains to the trigger suppression so the normal buff gain/fade events are ignored.
-   local skillName, recipientAffiliation
+   local skillName, skillID, amount, recipientAffiliation
    for x = 1, #conditions, 3 do
     if (conditions[x] == "skillName" and conditions[x+1] == "eq" and conditions[x+2]) then skillName = conditions[x+2] end
     if (conditions[x] == "recipientAffiliation" and conditions[x+1] == "eq" and conditions[x+2] == FLAG_YOU) then recipientAffiliation = FLAG_YOU end
+    if (conditions[x] == "skillID" and conditions[x+1] == "eq") then skillID = conditions[x+2] end
+    if (conditions[x] == "amount" and conditions[x+1] == "eq") then amount = conditions[x+2] end
    end
 	
-    if (skillName and recipientAffiliation) then triggerSuppressions[skillName] = true end
+   if (skillName and recipientAffiliation) then triggerSuppressions[skillName] = true end
+   if (type(skillID) == "number" and amount and recipientAffiliation and #conditions == 9 and not triggerSettings.exceptions) then
+    triggerSuppressions[skillID] = triggerSuppressions[skillID] or {}
+    triggerSuppressions[skillID][amount] = true
+   end
 
   -- Consolidated aura removal.
   elseif (mainEvent == "SPELL_AURA_REMOVED") then
@@ -328,9 +369,15 @@ local function CategorizeTrigger(triggerSettings)
    eventConditions = categorizedTriggers[mainEvent]
 
    -- Health/Mana/Energy/Rage/Runic Power.
-   if (mainEvent == "UNIT_HEALTH" or mainEvent == "UNIT_MANA" or mainEvent == "UNIT_ENERGY" or mainEvent == "UNIT_RAGE" or mainEvent == "UNIT_RUNIC_POWER") then
-    listenEvents[mainEvent] = true
+   if (mainEvent == "UNIT_HEALTH" or mainEvent == "UNIT_POWER" or powerEvents[mainEvent]) then
+    if (mainEvent == "UNIT_HEALTH") then
+     listenEvents.UNIT_HEALTH = true
+    else
+     listenEvents.UNIT_POWER = true
+     if (mainEvent == "UNIT_CHI" or mainEvent == "UNIT_POWER") then listenEvents.UNIT_POWER_FREQUENT = true end
+    end
     lastPercentages[mainEvent] = {}
+    lastGUIDs[mainEvent] = {}
 
     -- Categorize the change by used unit types for better performance.  The unitID condition is required for
     -- health and power change triggers.
@@ -339,13 +386,17 @@ local function CategorizeTrigger(triggerSettings)
 
      -- Expand the consolidated party unit id to individual ones.
      if (conditions[x] == "unitID") then
-      if (conditionValue == "party") then
-       local unitID = "party" .. x
-       if (not eventConditions[unitID]) then eventConditions[unitID] = {} end
-       eventConditions[unitID][#eventConditions[unitID]+1] = conditions   
-
-      -- Specific unit.
-      else
+      if (conditionValue == "party" or conditionValue == "raid") then
+       local function AddUnits(prefix, count)
+        for i = 1, count do
+         local unitID = prefix .. i
+         if (not eventConditions[unitID]) then eventConditions[unitID] = {} end
+         eventConditions[unitID][#eventConditions[unitID]+1] = conditions
+        end
+       end
+       AddUnits("party", MAX_PARTY_MEMBERS or 4)
+       if (conditionValue == "raid") then AddUnits("raid", MAX_RAID_MEMBERS or 40) end
+      elseif (conditionValue) then
        if (not eventConditions[conditionValue]) then eventConditions[conditionValue] = {} end
        eventConditions[conditionValue][#eventConditions[conditionValue]+1] = conditions
       end
@@ -367,7 +418,7 @@ local function CategorizeTrigger(triggerSettings)
 
 
  -- Leave the function if there are no exceptions for the trigger. 
- if (not triggerSettings.exceptions or triggerSettings.exceptions == "") then return end
+ if (type(triggerSettings.exceptions) ~= "string" or triggerSettings.exceptions == "") then return end
 
  -- Loop through the conditions for the exceptions for the trigger.
  local exceptionConditions = {}
@@ -394,11 +445,13 @@ local function UpdateTriggers()
 
  -- Erase the listen events table.
  EraseTable(listenEvents)
+ EraseTable(triggerSuppressions)
+ EraseTable(firedTimes)
+ EraseTable(lastPercentages)
+ EraseTable(lastGUIDs)
 
  -- Loop through all of the categorized trigger arrays and erase them.
- for mainEvent in pairs(categorizedTriggers) do
-  EraseTable(categorizedTriggers[mainEvent])
- end
+ EraseTable(categorizedTriggers)
  
  -- Update the enable state of cooldowns.
  MikSBT.Cooldowns.UpdateEnableState()
@@ -422,8 +475,10 @@ local function UpdateTriggers()
  end
  
  -- Register all of the events the triggers use.
- for event in pairs(listenEvents) do
-  eventFrame:RegisterEvent(event)
+ if (not MSBTProfiles.IsModDisabled()) then
+  for event in pairs(listenEvents) do
+   eventFrame:RegisterEvent(event)
+  end
  end
 end
 
@@ -524,16 +579,25 @@ local function HandleHealthAndPowerTriggers(unit, event, currentAmount, maxAmoun
  if (not categorizedTriggers[event] or not categorizedTriggers[event][unit]) then return end
 
  -- Calculate current last percentages.
- local currentPercentage = currentAmount / maxAmount
+ local historyKey = event == "UNIT_POWER" and unit .. ":" .. powerType or unit
  local lastEventPercentages = lastPercentages[event]
- local lastPercentage = lastEventPercentages[unit]
+ local lastPercentage = lastEventPercentages[historyKey]
+ local guid = UnitGUID(unit)
+ if (not guid or not currentAmount or not maxAmount or maxAmount <= 0 or UnitIsDeadOrGhost(unit)
+     or (powerType and powerType ~= SPELL_POWER_CHI and powerType ~= SPELL_POWER_ALTERNATE_POWER and powerType ~= UnitPowerType(unit))) then
+  lastEventPercentages[historyKey] = nil
+  return
+ end
+ local currentPercentage = currentAmount / maxAmount
+ if (not lastPercentage or guid ~= lastGUIDs[event][historyKey]) then
+  lastEventPercentages[historyKey] = currentPercentage
+  lastGUIDs[event][historyKey] = guid
+  return
+ end
+ if (currentPercentage == lastPercentage) then return end
 
- -- Ignore thresholds on death and power type changes. 
- if (not lastPercentage) then lastEventPercentages[unit] = currentPercentage return end
- if (powerType and powerType ~= UnitPowerType(unit) or UnitIsDeadOrGhost(unit)) then lastEventPercentages[unit] = nil return end
-
- -- Populate the lookup table for conditions checking.
  lookupTable.amount = currentAmount
+ lookupTable.powerType = powerType
  lookupTable.currentPercentage = currentPercentage
  lookupTable.lastPercentage = lastPercentage
  lookupTable.unitID = unit
@@ -574,7 +638,7 @@ local function HandleHealthAndPowerTriggers(unit, event, currentAmount, maxAmoun
  end -- Triggers to fire?
 
  -- Update the last percentage for the unit.
- lastEventPercentages[unit] = currentPercentage
+ lastEventPercentages[historyKey] = currentPercentage
 end
 
 
@@ -625,7 +689,7 @@ end
 -- ****************************************************************************
 -- Handles triggers for combat log events.
 -- ****************************************************************************
-local function HandleCombatLogTriggers(timestamp, event, sourceGUID, sourceName, sourceFlags, recipientGUID, recipientName, recipientFlags, ...)
+local function TestCombatLogTriggers(timestamp, event, sourceGUID, sourceName, sourceFlags, recipientGUID, recipientName, recipientFlags, ...)
  -- Ignore the event if there are no triggers to search for it.
  if (not categorizedTriggers[event]) then return end
  
@@ -644,12 +708,12 @@ local function HandleCombatLogTriggers(timestamp, event, sourceGUID, sourceName,
  parserEvent.recipientGUID = recipientGUID
  parserEvent.recipientName = recipientName
  parserEvent.recipientFlags = recipientFlags 
- parserEvent.sourceUnit = unitMap[sourceGUID]
- parserEvent.recipientUnit = unitMap[recipientGUID]
+ parserEvent.sourceUnit = GetLogUnit(sourceGUID, sourceFlags)
+ parserEvent.recipientUnit = GetLogUnit(recipientGUID, recipientFlags)
 
   
  -- Map the local arguments into the parser event table.
- captureFunc(parserEvent, ...)
+ MSBTParser.CaptureCombatEvent(captureFunc, parserEvent, ...)
 
 
  -- Erase the list of triggers to fire.
@@ -702,26 +766,28 @@ end
 -- ****************************************************************************
 -- Called when the registered events occur.
 -- ****************************************************************************
+local function HandleCombatLogTriggers(timestamp, event, ...)
+ if (categorizedTriggers[event]) then MSBTParser.DispatchCombatLog(TestCombatLogTriggers, timestamp, event, ...) end
+end
+
+
 local function OnEvent(this, event, arg1, ...)
  -- Health.
  if (event == "UNIT_HEALTH") then
   HandleHealthAndPowerTriggers(arg1, event, UnitHealth(arg1), UnitHealthMax(arg1))
 
- -- Mana.
- elseif (event == "UNIT_MANA") then
-  HandleHealthAndPowerTriggers(arg1, event, UnitMana(arg1), UnitManaMax(arg1), POWERTYPE_MANA)
-
- -- Energy.
- elseif (event == "UNIT_ENERGY") then
-  HandleHealthAndPowerTriggers(arg1, event, UnitMana(arg1), UnitManaMax(arg1), POWERTYPE_ENERGY)
-
- -- Rage.
- elseif (event == "UNIT_RAGE") then
-  HandleHealthAndPowerTriggers(arg1, event, UnitMana(arg1), UnitManaMax(arg1), POWERTYPE_RAGE)
-
- -- Runic Power.
- elseif (event == "UNIT_RUNIC_POWER") then
-  HandleHealthAndPowerTriggers(arg1, event, UnitMana(arg1), UnitManaMax(arg1), SPELL_POWER_RUNIC_POWER)
+ elseif (event == "UNIT_POWER" or event == "UNIT_POWER_FREQUENT") then
+  local token = PowerToken(arg1, ...)
+  if (not token or (event == "UNIT_POWER_FREQUENT" and token ~= "CHI")) then return end
+  local powerEvent = "UNIT_" .. token
+  local triggers = categorizedTriggers[powerEvent]
+  local generic = categorizedTriggers.UNIT_POWER
+  if ((triggers and triggers[arg1]) or (generic and generic[arg1])) then
+   local powerType = powerTypes[token]
+   local current, maximum = UnitPower(arg1, powerType), UnitPowerMax(arg1, powerType)
+   if (triggers) then HandleHealthAndPowerTriggers(arg1, powerEvent, current, maximum, powerType) end
+   if (generic) then HandleHealthAndPowerTriggers(arg1, "UNIT_POWER", current, maximum, powerType) end
+  end
 
  -- Combat log event.
  elseif (event == "COMBAT_LOG_EVENT_UNFILTERED") then
@@ -736,7 +802,7 @@ local function OnUpdate(this, elapsed)
  healthPollElapsed = healthPollElapsed + elapsed
  if (healthPollElapsed < 0.2) then return end
  healthPollElapsed = 0
- if (UnitExists("target")) then HandleHealthAndPowerTriggers("target", "UNIT_HEALTH", UnitHealth("target"), UnitHealthMax("target")) end
+ if (categorizedTriggers.UNIT_HEALTH and categorizedTriggers.UNIT_HEALTH.target and UnitExists("target")) then HandleHealthAndPowerTriggers("target", "UNIT_HEALTH", UnitHealth("target"), UnitHealthMax("target")) end
 end
 
 
@@ -790,6 +856,9 @@ CreateConditionFuncs()
 -------------------------------------------------------------------------------
 
 -- Protected Variables.
+module.PlayerComboPoints	= PlayerComboPoints
+module.PowerToken			= PowerToken
+module.powerTypes			= powerTypes
 module.triggerSuppressions	= triggerSuppressions
 module.categorizedTriggers	= categorizedTriggers
 

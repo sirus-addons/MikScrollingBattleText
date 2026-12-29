@@ -23,7 +23,6 @@ local bit_bor = bit.bor
 local GetTime = GetTime
 local UnitClass = UnitClass
 local UnitGUID = UnitGUID
-local Print = MikSBT.Print
 local EraseTable = MikSBT.EraseTable
 
 
@@ -70,7 +69,7 @@ local CLASS_HOLD_TIME = 300
 -- Commonly used flag combinations.
 local FLAGS_ME			= bit_bor(AFFILIATION_MINE, REACTION_FRIENDLY, CONTROL_HUMAN, UNITTYPE_PLAYER)
 local FLAGS_MINE		= bit_bor(AFFILIATION_MINE, REACTION_FRIENDLY, CONTROL_HUMAN)
-local FLAGS_MY_GUARDIAN	= bit_bor(AFFILIATION_MINE, REACTION_FRIENDLY, CONTROL_HUMAN, UNITTYPE_GUARDIAN)
+local PET_TYPES			= bit_bor(UNITTYPE_PET, UNITTYPE_GUARDIAN)
 
 
 -------------------------------------------------------------------------------
@@ -151,7 +150,7 @@ end
 -- Tests if any of the bits in the passed testFlags are set in the unit flags.
 -- ****************************************************************************
 local function TestFlagsAny(unitFlags, testFlags)
- if (bit_band(unitFlags, testFlags) > 0) then return true end 
+ if (bit_band(unitFlags or 0, testFlags) ~= 0) then return true end
 end
 
 
@@ -159,7 +158,7 @@ end
 -- Tests if all of the passed testFlags are set in the unit flags.
 -- ****************************************************************************
 local function TestFlagsAll(unitFlags, testFlags)
- if (bit_band(unitFlags, testFlags) == testFlags) then return true end
+ if (bit_band(unitFlags or 0, testFlags) == testFlags) then return true end
 end
 
 
@@ -183,19 +182,19 @@ local function GlobalStringCompareFunc(globalStringNameOne, globalStringNameTwo)
  local globalStringOne = _G[globalStringNameOne]
  local globalStringTwo = _G[globalStringNameTwo]
 
- local gsOneStripped = string_gsub(globalStringOne, "%%%d?%$?[sd]", "")
- local gsTwoStripped = string_gsub(globalStringTwo, "%%%d?%$?[sd]", "")
+ local gsOneStripped = string_gsub(globalStringOne, "%%%d?%$?%.?%d*[sdFf]", "")
+ local gsTwoStripped = string_gsub(globalStringTwo, "%%%d?%$?%.?%d*[sdFf]", "")
 
  -- Check if the stripped global strings are the same length.
  if (string_len(gsOneStripped) == string_len(gsTwoStripped)) then
   -- Count the number of captures in each string.
   local numCapturesOne = 0
-  for _ in string_gmatch(globalStringOne, "%%%d?%$?[sd]") do
+  for _ in string_gmatch(globalStringOne, "%%%d?%$?%.?%d*[sdFf]") do
    numCapturesOne = numCapturesOne + 1
   end
 
   local numCapturesTwo = 0
-  for _ in string_gmatch(globalStringTwo, "%%%d?%$?[sd]") do
+  for _ in string_gmatch(globalStringTwo, "%%%d?%$?%.?%d*[sdFf]") do
    numCapturesTwo = numCapturesTwo + 1
   end
   
@@ -236,12 +235,13 @@ local function ConvertGlobalString(globalStringName)
 
  local searchPattern = string.gsub(globalString, "|3%-%d+%((.-)%)", "%1")
  searchPattern = string.gsub(searchPattern, "|4[^;]*;", "\1")
+ searchPattern = string.gsub(searchPattern, "%%(%d?%$?)%.%d+[Ff]", "%%%1f")
 
  -- Escape lua magic chars.
  searchPattern = string.gsub(searchPattern, "([%^%(%)%.%[%]%*%+%-%?])", "%%%1")
 
  -- Loop through each capture and setup the capture order.
- for captureIndex in string_gmatch(searchPattern, "%%(%d)%$[sd]") do
+ for captureIndex in string_gmatch(searchPattern, "%%(%d)%$[sdf]") do
   if (not captureOrder) then captureOrder = {} end
   numCaptures = numCaptures + 1
   captureOrder[tonumber(captureIndex)] = numCaptures
@@ -250,6 +250,7 @@ local function ConvertGlobalString(globalStringName)
  -- Convert %1$s / %s to (.+) and %1$d / %d to (%d+).
  searchPattern = string.gsub(searchPattern, "%%%d?%$?s", "(.+)")
  searchPattern = string.gsub(searchPattern, "%%%d?%$?d", "(%%d+)")
+ searchPattern = string.gsub(searchPattern, "%%%d?%$?f", "(%%d+[.,]?%%d*)")
 
  -- Escape any remaining $ chars.
  searchPattern = string.gsub(searchPattern, "%$", "%%$")
@@ -350,6 +351,35 @@ local function ParseSearchMessage(event, combatMessage)
 end
 
 
+local function DispatchCombatLog(handler, timestamp, event, ...)
+ local first, _, third, fourth, _, sixth = ...
+ local offset = 2
+ if (type(first) == "string" or type(third) == "number" or (not first and type(sixth) == "number" and type(fourth) ~= "number")) then offset = 1 end
+ local sourceGUID, sourceName, sourceFlags, sourceRaidFlags, recipientGUID, recipientName, recipientFlags = select(offset, ...)
+ if (type(sourceRaidFlags) == "number" or (sourceRaidFlags == nil and type(recipientName) ~= "number")) then
+  return handler(timestamp, event, sourceGUID, sourceName, sourceFlags or 0, recipientGUID, recipientName, recipientFlags or 0, select(offset + 8, ...))
+ end
+ return handler(timestamp, event, sourceGUID, sourceName, sourceFlags or 0, sourceRaidFlags, recipientGUID, recipientName or 0, select(offset + 6, ...))
+end
+
+
+local function CaptureCombatEvent(capture, p, ...)
+ capture(p, ...)
+ if (p.isCrit == 0) then p.isCrit = false end
+ if (p.isGlancing == 0) then p.isGlancing = false end
+ if (p.isCrushing == 0) then p.isCrushing = false end
+ if (p.isOffHand == 0) then p.isOffHand = false end
+end
+
+
+local function GetLogUnit(guid, flags)
+ local unit = unitMap[guid] or petMap[guid]
+ if (unit) then return unit end
+ if (guid and guid == playerGUID) then return "player" end
+ if (TestFlagsAll(flags, FLAGS_MINE)) then return TestFlagsAny(flags, PET_TYPES) and "pet" or "player" end
+end
+
+
 -- ****************************************************************************
 -- Parses the parameter style events going to the combat log.
 -- ****************************************************************************
@@ -361,7 +391,7 @@ local function ParseLogMessage(timestamp, event, sourceGUID, sourceName, sourceF
  -- Look for spells the player reflected and make the damage belong to the player.
  if (sourceGUID == recipientGUID and reflectedTimes[recipientGUID] and event == "SPELL_DAMAGE") then
   local skillID = ...
-  if (skillID == reflectedSkills[recipientGUID]) then
+  if (skillID == reflectedSkills[recipientGUID] and timestamp - reflectedTimes[recipientGUID] <= REFLECT_HOLD_TIME) then
    -- Clear the reflected skill entries.
    reflectedTimes[recipientGUID] = nil
    reflectedSkills[recipientGUID] = nil
@@ -374,13 +404,9 @@ local function ParseLogMessage(timestamp, event, sourceGUID, sourceName, sourceF
  end
 
  -- Attempt to figure out the source and recipient unitIDs.
- local sourceUnit = unitMap[sourceGUID] or petMap[sourceGUID]
- local recipientUnit = unitMap[recipientGUID] or petMap[recipientGUID]
+ local sourceUnit = GetLogUnit(sourceGUID, sourceFlags)
+ local recipientUnit = GetLogUnit(recipientGUID, recipientFlags)
 
- -- Treat guardians that are flagged as belonging to the player as their pet and vehicles and other objects as the player.
- if (not sourceUnit and TestFlagsAll(sourceFlags, FLAGS_MINE)) then sourceUnit = TestFlagsAll(sourceFlags, FLAGS_MY_GUARDIAN) and "pet" or "player" end
- if (not recipientUnit and TestFlagsAll(recipientFlags, FLAGS_MINE)) then recipientUnit = TestFlagsAll(recipientFlags, FLAGS_MY_GUARDIAN) and "pet" or "player" end
- 
   -- Ignore the event if it is not one that should be fully parsed and it doesn't pertain to the player
  -- or pet.  This is done to avoid wasting time parsing events that won't be used like damage that other
  -- players are doing.
@@ -403,10 +429,10 @@ local function ParseLogMessage(timestamp, event, sourceGUID, sourceName, sourceF
  parserEvent.recipientUnit = recipientUnit
  
  -- Map the local arguments into the parser event table.
- captureFunc(parserEvent, ...)
+ CaptureCombatEvent(captureFunc, parserEvent, ...)
 
  -- Track reflected skills.
- if (parserEvent.eventType == "miss" and parserEvent.missType == "REFLECT" and recipientUnit == "player") then
+ if (sourceGUID and parserEvent.skillID and parserEvent.missType == "REFLECT" and recipientUnit == "player") then
   -- Clean up old entries.
   for guid, reflectTime in pairs(reflectedTimes) do
    if (timestamp - reflectTime > REFLECT_HOLD_TIME) then
@@ -464,7 +490,8 @@ local function CreateSearchMap()
   -- Looted Items.
   CHAT_MSG_LOOT = {
    "LOOT_ITEM_CREATED_SELF_MULTIPLE", "LOOT_ITEM_CREATED_SELF", "LOOT_ITEM_PUSHED_SELF_MULTIPLE",
-   "LOOT_ITEM_PUSHED_SELF", "LOOT_ITEM_SELF_MULTIPLE", "LOOT_ITEM_SELF"
+   "LOOT_ITEM_PUSHED_SELF", "LOOT_ITEM_SELF_MULTIPLE", "LOOT_ITEM_SELF",
+   "LOOT_ITEM_BONUS_ROLL_SELF_MULTIPLE", "LOOT_ITEM_BONUS_ROLL_SELF"
   },
   
   -- Money.
@@ -512,15 +539,15 @@ local function CreateSearchCaptureFuncs()
  }
 
  searchCaptureFuncs["LOOT_ITEM_SELF_MULTIPLE"] = searchCaptureFuncs["LOOT_ITEM_SELF"]
+ searchCaptureFuncs["LOOT_ITEM_BONUS_ROLL_SELF"] = searchCaptureFuncs["LOOT_ITEM_SELF"]
+ searchCaptureFuncs["LOOT_ITEM_BONUS_ROLL_SELF_MULTIPLE"] = searchCaptureFuncs["LOOT_ITEM_SELF"]
  searchCaptureFuncs["LOOT_ITEM_CREATED_SELF_MULTIPLE"] = searchCaptureFuncs["LOOT_ITEM_CREATED_SELF"]
  searchCaptureFuncs["LOOT_ITEM_PUSHED_SELF"] = searchCaptureFuncs["LOOT_ITEM_CREATED_SELF"]
  searchCaptureFuncs["LOOT_ITEM_PUSHED_SELF_MULTIPLE"] = searchCaptureFuncs["LOOT_ITEM_CREATED_SELF"]
  searchCaptureFuncs["YOU_LOOT_MONEY"] = searchCaptureFuncs["LOOT_MONEY_SPLIT"]
 
- -- Print an error message for each global string that isn't found and remove it from the map.
  for globalStringName in pairs(searchCaptureFuncs) do
   if (not _G[globalStringName]) then
-   Print("Unable to find global string: " .. globalStringName, 1, 0, 0)
    searchCaptureFuncs[globalStringName] = nil
   end
  end
@@ -537,7 +564,7 @@ local function FindRareWords()
  -- Loop through all of the supported global strings.
  for globalStringName in pairs(searchCaptureFuncs) do
   -- Strip out all of the formatting codes.
-  local strippedGS = string.gsub(StripMarkup(_G[globalStringName]), "%%%d?%$?[sd]", "")
+  local strippedGS = string.gsub(StripMarkup(_G[globalStringName]), "%%%d?%$?%.?%d*[sdFf]", "")
 
   -- Count how many times each word appears in the global string.
   for word in string_gmatch(strippedGS, "%w+") do
@@ -551,7 +578,7 @@ local function FindRareWords()
   local leastSeen, rarestWord
 
   -- Strip out all of the formatting codes.
-  local strippedGS = string.gsub(StripMarkup(_G[globalStringName]), "%%%d?%$?[sd]", "")
+  local strippedGS = string.gsub(StripMarkup(_G[globalStringName]), "%%%d?%$?%.?%d*[sdFf]", "")
 
   -- Find the rarest word in the global string.
   for word in string_gmatch(strippedGS, "%w+") do
@@ -598,34 +625,57 @@ end
 -- ****************************************************************************
 -- Creates a map of capture functions for each supported combat log event.
 -- ****************************************************************************
+local function CaptureMiss(p, missType, offHand, amount)
+ p.eventType, p.missType = "miss", missType
+ if (amount == nil and type(offHand) == "number") then amount, offHand = offHand, nil end
+ p.isOffHand = offHand
+ if (type(amount) == "number") then p.amount = amount end
+ if (missType == "ABSORB") then p.absorbAmount = p.amount end
+end
+
+
+local function CaptureSpellMiss(p, skillID, skillName, skillSchool, ...)
+ p.skillID, p.skillName, p.skillSchool = skillID, skillName, skillSchool
+ CaptureMiss(p, ...)
+end
+
+
+local function CaptureHeal(p, skillID, skillName, skillSchool, amount, overheal, absorb, critical)
+ if (type(absorb) == "boolean" and critical == nil) then absorb, critical = nil, absorb end
+ p.eventType, p.skillID, p.skillName, p.skillSchool = "heal", skillID, skillName, skillSchool
+ p.amount, p.overhealAmount, p.absorbAmount, p.isCrit = amount, overheal, absorb, critical
+end
+
+
 local function CreateCaptureFuncs()
  captureFuncs = {
   -- Damage events.
-  SWING_DAMAGE = function (p, ...) p.eventType, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing = "damage", ... end,
-  RANGE_DAMAGE = function (p, ...) p.eventType, p.isRange, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing = "damage", true, ... end,
-  SPELL_DAMAGE = function (p, ...) p.eventType, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing = "damage", ... end,
-  SPELL_PERIODIC_DAMAGE = function (p, ...) p.eventType, p.isDoT, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing = "damage", true, ... end,
-  SPELL_BUILDING_DAMAGE = function (p, ...) p.eventType, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing = "damage", ... end,
-  DAMAGE_SHIELD = function (p, ...) p.eventType, p.isDamageShield, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing = "damage", true, ... end,
+  SWING_DAMAGE = function (p, ...) p.eventType, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing, p.isOffHand = "damage", ... end,
+  RANGE_DAMAGE = function (p, ...) p.eventType, p.isRange, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing, p.isOffHand = "damage", true, ... end,
+  SPELL_DAMAGE = function (p, ...) p.eventType, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing, p.isOffHand = "damage", ... end,
+  SPELL_PERIODIC_DAMAGE = function (p, ...) p.eventType, p.isDoT, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing, p.isOffHand = "damage", true, ... end,
+  SPELL_BUILDING_DAMAGE = function (p, ...) p.eventType, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing, p.isOffHand = "damage", ... end,
+  DAMAGE_SHIELD = function (p, ...) p.eventType, p.isDamageShield, p.skillID, p.skillName, p.skillSchool, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing, p.isOffHand = "damage", true, ... end,
 
   -- Miss events.
-  SWING_MISSED = function (p, ...) p.eventType, p.missType, p.amount = "miss", ... end,
-  RANGE_MISSED = function (p, ...) p.eventType, p.isRange, p.skillID, p.skillName, p.skillSchool, p.missType, p.amount = "miss", true, ... end,
-  SPELL_MISSED = function (p, ...) p.eventType, p.skillID, p.skillName, p.skillSchool, p.missType, p.amount = "miss", ... end,
-  DAMAGE_SHIELD_MISSED = function (p, ...) p.eventType, p.isDamageShield, p.skillID, p.skillName, p.skillSchool, p.missType, p.amount = "miss", true, ... end,
+  SWING_MISSED = CaptureMiss,
+  RANGE_MISSED = function (p, ...) p.isRange = true CaptureSpellMiss(p, ...) end,
+  SPELL_MISSED = CaptureSpellMiss,
+  SPELL_PERIODIC_MISSED = function (p, ...) p.isDoT = true CaptureSpellMiss(p, ...) end,
+  DAMAGE_SHIELD_MISSED = function (p, ...) p.isDamageShield = true CaptureSpellMiss(p, ...) end,
   SPELL_DISPEL_FAILED = function (p, ...) p.eventType, p.missType, p.skillID, p.skillName, p.skillSchool, p.extraSkillID, p.extraSkillName, p.extraSkillSchool = "miss", "RESIST", ... end,
 
   -- Heal events.
-  SPELL_HEAL = function (p, ...) p.eventType, p.skillID, p.skillName, p.skillSchool, p.amount, p.overhealAmount, p.absorbAmount, p.isCrit = "heal", ... end,
-  SPELL_PERIODIC_HEAL = function (p, ...) p.eventType, p.isHoT, p.skillID, p.skillName, p.skillSchool, p.amount, p.overhealAmount, p.absorbAmount, p.isCrit = "heal", true, ... end,
-  
+  SPELL_HEAL = CaptureHeal,
+  SPELL_PERIODIC_HEAL = function (p, ...) p.isHoT = true CaptureHeal(p, ...) end,
+
   -- Environmental events.
   ENVIRONMENTAL_DAMAGE = function (p, ...) p.eventType, p.hazardType, p.amount, p.overkillAmount, p.damageType, p.resistAmount, p.blockAmount, p.absorbAmount, p.isCrit, p.isGlancing, p.isCrushing = "environmental", ... end,
 
   -- Power events.
-  SPELL_ENERGIZE = function (p, ...) p.eventType, p.isGain, p.skillID, p.skillName, p.skillSchool, p.amount, p.powerType = "power", true, ... end,
-  SPELL_DRAIN = function (p, ...) p.eventType, p.isDrain, p.skillID, p.skillName, p.skillSchool, p.amount, p.powerType, p.extraAmount = "power", true, ... end,
-  SPELL_LEECH = function (p, ...) p.eventType, p.isLeech, p.skillID, p.skillName, p.skillSchool, p.amount, p.powerType, p.extraAmount = "power", true, ... end,
+  SPELL_ENERGIZE = function (p, ...) p.eventType, p.isGain, p.skillID, p.skillName, p.skillSchool, p.amount, p.powerType, p.alternatePowerType = "power", true, ... end,
+  SPELL_DRAIN = function (p, ...) p.eventType, p.isDrain, p.skillID, p.skillName, p.skillSchool, p.amount, p.powerType, p.extraAmount, p.alternatePowerType = "power", true, ... end,
+  SPELL_LEECH = function (p, ...) p.eventType, p.isLeech, p.skillID, p.skillName, p.skillSchool, p.amount, p.powerType, p.extraAmount, p.alternatePowerType = "power", true, ... end,
 
   -- Interrupt events.
   SPELL_INTERRUPT = function (p, ...) p.eventType, p.skillID, p.skillName, p.skillSchool, p.extraSkillID, p.extraSkillName, p.extraSkillSchool = "interrupt", ... end,
@@ -654,7 +704,6 @@ local function CreateCaptureFuncs()
  }
 
  captureFuncs["DAMAGE_SPLIT"] = captureFuncs["SPELL_DAMAGE"]
- captureFuncs["SPELL_PERIODIC_MISSED"] = captureFuncs["SPELL_MISSED"]
  captureFuncs["SPELL_PERIODIC_ENERGIZE"] = captureFuncs["SPELL_ENERGIZE"]
  captureFuncs["SPELL_PERIODIC_DRAIN"] = captureFuncs["SPELL_DRAIN"]
  captureFuncs["SPELL_PERIODIC_LEECH"] = captureFuncs["SPELL_LEECH"]
@@ -668,6 +717,24 @@ end
 -------------------------------------------------------------------------------
 -- Event handlers.
 -------------------------------------------------------------------------------
+
+local function MapUnit(map, unit)
+ local guid = UnitGUID(unit)
+ if (not guid) then return end
+ map[guid] = unit
+ if (not classMap[guid]) then _, classMap[guid] = UnitClass(unit) end
+ classTimes[guid] = nil
+ return guid
+end
+
+
+local function MapGroup(map, suffix)
+ local raid = IsInRaid()
+ local prefix = (raid and "raid" or "party") .. suffix
+ local count = raid and GetNumGroupMembers() or GetNumSubgroupMembers()
+ for i = 1, count do MapUnit(map, prefix .. i) end
+end
+
 
 -- ****************************************************************************
 -- Called when there is information that needs to be obtained after a delay.
@@ -690,29 +757,7 @@ local function OnUpdateDelayedInfo(this, elapsed)
      classTimes[guid] = now + CLASS_HOLD_TIME
     end
 
-    -- Check if there are raid members.
-    local numRaidMembers = GetNumRaidMembers()
-    if (numRaidMembers > 0) then
-     -- Loop through all of the raid members and add them and their class to the maps.
-     for i = 1, numRaidMembers do
-      local unitID = "raid" .. i
-      local guid = UnitGUID(unitID)
-      unitMap[guid] = unitID
-      if (not classMap[guid]) then _, classMap[guid] = UnitClass(unitID) end
-      classTimes[guid] = nil
-     end -- Loop through raid members
-
-    -- There are not any raid members so look for party members.
-    else
-     -- Loop through all of the party members and add their class to the maps.
-     for i = 1, GetNumPartyMembers() do
-      local unitID = "party" .. i
-      local guid = UnitGUID(unitID)
-      unitMap[guid] = unitID
-      if (not classMap[guid]) then _, classMap[guid] = UnitClass(unitID) end
-      classTimes[guid] = nil
-     end -- Loop through party members
-    end
+    MapGroup(unitMap, "")
 
     -- Add the player and player's class to the maps.
     unitMap[playerGUID] = "player"
@@ -745,43 +790,9 @@ local function OnUpdateDelayedInfo(this, elapsed)
      classTimes[guid] = now + CLASS_HOLD_TIME
     end
 
-    -- Check if there are raid members.
-    local numRaidMembers = GetNumRaidMembers()
-    if (numRaidMembers > 0) then
-     -- Loop through all of the raid members and add their pets and pet's class to the maps.
-     for i = 1, numRaidMembers do
-      local unitID = "raidpet" .. i
-      if (UnitExists(unitID)) then
-       local guid = UnitGUID(unitID)
-       petMap[guid] = unitID
-       if (not classMap[guid]) then _, classMap[guid] = UnitClass(unitID) end
-       classTimes[guid] = nil
-      end
-     end -- Loop through raid members
-
-    -- There are not any raid members so look for party members.
-    else
-     -- Loop through all of the party members and add their pets and pet's class to the maps.
-     for i = 1, GetNumPartyMembers() do
-      local unitID = "partypet" .. i
-      if (UnitExists(unitID)) then
-       local guid = UnitGUID(unitID)
-       petMap[guid] = unitID
-       if (not classMap[guid]) then _, classMap[guid] = UnitClass(unitID) end
-       classTimes[guid] = nil
-      end
-     end -- Loop through party members
-    end
-
-    -- Add the player's pet and its class if there is one.  Treat vehicles as the player instead of a pet.
-    if (petName) then
-     local unitID = "pet"
-     local guid = UnitGUID(unitID)
-     if (guid == UnitGUID("vehicle")) then unitID = "player" end
-     petMap[guid] = unitID
-     if (not classMap[guid]) then _, classMap[guid] = UnitClass(unitID) end
-     classTimes[guid] = nil
-    end
+    MapGroup(petMap, "pet")
+    local guid = MapUnit(petMap, "pet")
+    if (guid and guid == UnitGUID("vehicle")) then petMap[guid] = "player" end
 
     -- Clear the pet map stale flag.
     isPetMapStale = false
@@ -803,7 +814,7 @@ end
 local function OnEvent(this, event, arg1, arg2, ...)
  -- Combat log events.
  if (event == "COMBAT_LOG_EVENT_UNFILTERED") then
-  ParseLogMessage(arg1, arg2, ...)
+  if (captureFuncs[arg2]) then DispatchCombatLog(ParseLogMessage, arg1, arg2, ...) end
 
  -- Mouseover changes.
  elseif (event == "UPDATE_MOUSEOVER_UNIT") then
@@ -842,9 +853,10 @@ local function OnEvent(this, event, arg1, arg2, ...)
   end -- Time to clean up class map.
 
  -- Party/Raid changes.
- elseif (event == "PARTY_MEMBERS_CHANGED" or event == "RAID_ROSTER_UPDATE") then
+ elseif (event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD") then
   -- Set the unit map stale flag and schedule the unit map to be updated after a short delay.
   isUnitMapStale = true
+  isPetMapStale = true
   eventFrame:Show()
 
  -- Pet changes.
@@ -889,8 +901,8 @@ local function Enable()
  end
 
  -- Register additional events for unit and class map processing.
- eventFrame:RegisterEvent("PARTY_MEMBERS_CHANGED")
- eventFrame:RegisterEvent("RAID_ROSTER_UPDATE")
+ eventFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
+ eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
  eventFrame:RegisterEvent("UNIT_PET") 
  eventFrame:RegisterEvent("ARENA_OPPONENT_UPDATE")
  eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
@@ -979,6 +991,9 @@ module.unitMap = unitMap
 module.classMap = classMap
 
 -- Protected Functions.
+module.DispatchCombatLog			= DispatchCombatLog
+module.CaptureCombatEvent			= CaptureCombatEvent
+module.GetLogUnit					= GetLogUnit
 module.RegisterHandler				= RegisterHandler
 module.UnregisterHandler			= UnregisterHandler
 module.TestFlagsAny					= TestFlagsAny
