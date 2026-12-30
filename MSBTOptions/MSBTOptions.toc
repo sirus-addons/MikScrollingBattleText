@@ -1,7 +1,8 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: MSBT [|cffffff80Options|r]
 ## Author: Sirus
-## Notes: |@Version: 4@|Load on demand options for Mik's Scrolling Battle Text
+## Notes: Load on demand options for Mik's Scrolling Battle Text
 ## Dependencies: MikScrollingBattleText
 ## LoadOnDemand: 1
 ## X-Child-Of: MikScrollingBattleText
