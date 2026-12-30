@@ -84,6 +84,7 @@ L.MSG_INVALID_ITEM_NAME				= "Invalid item name."
 ------------------------------
 
 local obj = L.CLASS_NAMES
+obj["MONK"]			= LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE.MONK or "Monk"
 obj["DEATHKNIGHT"]	= "Death Knight"
 obj["DRUID"]		= "Druid"
 obj["HUNTER"]		= "Hunter"
@@ -492,6 +493,8 @@ obj["NOTIFICATION_COMBAT_ENTER"]		= { label="Enter Combat", tooltip="Enable when
 obj["NOTIFICATION_COMBAT_LEAVE"]		= { label="Leave Combat", tooltip="Enable when you have left combat."}
 obj["NOTIFICATION_POWER_GAIN"]			= { label="Power Gains", tooltip="Enable when you gain extra mana, rage, or energy."}
 obj["NOTIFICATION_POWER_LOSS"]			= { label="Power Losses", tooltip="Enable when you lose mana, rage, or energy from drains."}
+obj["NOTIFICATION_CHI_CHANGE"]			= { label="Chi Change", tooltip="Show your current Chi when it changes."}
+obj["NOTIFICATION_CHI_FULL"]			= { label="Chi Full", tooltip="Show a notification when you reach maximum Chi."}
 obj["NOTIFICATION_CP_GAIN"]				= { label="Combo Point Gains", tooltip="Enable when you gain combo points."}
 obj["NOTIFICATION_CP_FULL"]				= { label="Combo Points Full", tooltip="Enable when you attain full combo points."}
 obj["NOTIFICATION_HONOR_GAIN"]			= { label="Honor Gains", tooltip="Enable when you gain honor."}
@@ -555,6 +558,9 @@ obj["UNIT_DIED"]				= "Unit Death"
 obj["UNIT_DESTROYED"]			= "Unit Destroy"
 obj["SPELL_EXTRA_ATTACKS"]		= "Extra Attacks"
 obj["UNIT_HEALTH"]				= "Health Change"
+obj["UNIT_POWER"]			= "Power Change"
+obj["UNIT_CHI"]				= "Chi Change"
+obj["UNIT_FOCUS"]				= "Focus Change"
 obj["UNIT_MANA"]				= "Mana Change"
 obj["UNIT_ENERGY"]				= "Energy Change"
 obj["UNIT_RAGE"]				= "Rage Change"
@@ -584,6 +590,8 @@ obj["damageType"]				= "Damage Type"
 obj["resistAmount"]				= "Resist Amount"
 obj["blockAmount"]				= "Block Amount"
 obj["absorbAmount"]				= "Absorb Amount"
+obj["isOffHand"]				= "Off-hand"
+obj["overhealAmount"]			= "Overhealing"
 obj["isCrit"]					= "Crit"
 obj["isGlancing"]				= "Glancing Hit"
 obj["isCrushing"]				= "Crushing Blow"

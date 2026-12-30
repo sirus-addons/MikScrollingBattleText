@@ -19,9 +19,9 @@ local L = MikSBT.translations
 ------------------------------
 
 L.FONT_FILES = {
- ["MSBT Morpheus"]		= "Fonts\\MORPHEUS.TTF",
+ ["MSBT Morpheus"]		= "Fonts\\MORPHEUS_CYR.TTF",
  ["MSBT Nim"]			= "Fonts\\NIM_____.ttf",
- ["MSBT Skurri"]		= "Fonts\\SKURRI.TTF",
+ ["MSBT Skurri"]		= "Fonts\\SKURRI_CYR.TTF",
  ["MSBT Porky"]			= "Interface\\Addons\\MikScrollingBattleText\\Fonts\\porky.ttf",
 }
 
@@ -74,6 +74,7 @@ L.MSG_STATIC			= "Статический"
 L.MSG_COMBAT					= "Бой"
 L.MSG_DISPEL					= "Рассеяно"
 L.MSG_CP						= "Приём в Серии"
+L.MSG_CHI_FULL					= "Максимум Ци"
 L.MSG_CP_FULL					= "Прикончи!"
 L.MSG_KILLING_BLOW				= "Победный удар!"
 L.MSG_TRIGGER_LOW_HEALTH		= "Малый запас здоровья"
